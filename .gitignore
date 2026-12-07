@@ -1,0 +1,25 @@
+# Default deny. List every versioned file by its exact, root-relative path.
+*
+!/patches/
+!/.gitignore
+!/README.md
+!/agent-workspace.el
+!/antigravity-sessions.mjs
+!/claude-history.el
+!/claude-sessions.mjs
+!/codex-archive.py
+!/codex-sessions.mjs
+!/desktop-sessions.mjs
+!/init.el
+!/patches/claude-effort-sync.patch
+!/patches/claude-resume.patch
+!/session-archive.el
+!/session-delete.el
+!/tests/
+!/tests/session-delete-tests.el
+!/tests/session-lifecycle-tests.el
+!/session-attention.el
+!/setup-packages.el
+!/setup.sh
+!/terminal-image.el
+!/patches/LICENSE-claude-agent-acp

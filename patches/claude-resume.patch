@@ -1,0 +1,141 @@
+--- a/dist/resumed-session.js
++++ b/dist/resumed-session.js
+@@ -3,7 +3,35 @@
+ import path from "node:path";
+ import { isCompactSummaryMessage } from "./context-compaction.js";
+ import { projectsRoot } from "./paths.js";
+-import { errorCode } from "./session-index/project-dirs.js";
++import { errorCode, projectDirsOf } from "./session-index/project-dirs.js";
++import { isSessionId } from "./paths.js";
++
++// One adapter can host several sessions. Associate only exact, readable project
++// transcripts with their requested cwd. Keep legacy discovery for moved sessions.
++const scopedTranscripts = new Map();
++export async function scopeResumeToProject(sessionId, cwd) {
++    if (!isSessionId(sessionId) || !path.isAbsolute(cwd)) return;
++    scopedTranscripts.delete(sessionId);
++    const dir = path.resolve(cwd);
++    const root = projectsRoot();
++    const directories = projectDirsOf(dir, await readdir(root).catch(error => {
++        if (error.code === "ENOENT") return [];
++        throw error;
++    }));
++    for (const name of directories) {
++        const transcript = path.join(root, name, sessionId + ".jsonl");
++        try { await access(transcript); }
++        catch (error) {
++            if (error.code === "ENOENT" || error.code === "ENOTDIR") continue;
++            throw error;
++        }
++        scopedTranscripts.set(sessionId, { dir, transcript });
++        return;
++    }
++}
++export function scopedSessionDir(sessionId) {
++    return scopedTranscripts.get(sessionId)?.dir;
++}
+ import { SessionTiming } from "./session-timing.js";
+ import { withReplyBranches } from "./transcript-branches.js";
+ /** The size of one backward read of a transcript. */
+@@ -43,7 +71,7 @@
+         // Deliberately search all project directories, matching replaySessionHistory.
+         // A client may reopen a session from a worktree or normalized path that is
+         // different from the directory under which Claude persisted the transcript.
+-        const messages = await getSessionMessages(sessionId);
++        const messages = await getSessionMessages(sessionId, { dir: scopedSessionDir(sessionId) });
+         const model = resumedModelFromTranscript(messages);
+         timing.phase("read-transcript", ` messages=${messages.length} model=${model ?? "unknown"}`);
+         return { messages, model };
+@@ -79,6 +107,7 @@
+  * they were said, before the boundary.
+  */
+ export async function readHistoryAcrossCompactions(sessionId, messages, logger, dir, snapshot) {
++    dir ??= scopedSessionDir(sessionId);
+     if (!isCompactSummaryMessage(messages[0]))
+         return messages;
+     try {
+@@ -122,7 +151,7 @@
+         },
+         load: async () => null,
+     };
+-    await importSessionToStore(sessionId, store, { dir, includeSubagents: false });
++    await importSessionToStore(sessionId, store, { dir: dir ?? scopedSessionDir(sessionId), includeSubagents: false });
+     return entries;
+ }
+ /** The position of each record of a transcript, by its uuid. */
+@@ -215,6 +244,8 @@
+ }
+ /** The local transcript of a session in any project directory, as the SDK looks it up. */
+ export async function findTranscript(sessionId, options) {
++    const scoped = scopedTranscripts.get(sessionId);
++    if (scoped) return scoped.transcript;
+     const projects = projectsRoot();
+     let directories;
+     try {
+--- a/dist/session-rewind.js
++++ b/dist/session-rewind.js
+@@ -26,7 +26,7 @@
+ import path from "node:path";
+ import { isCompactSummaryMessage } from "./context-compaction.js";
+ import { isReplayHiddenMetaMessage } from "./message-filters.js";
+-import { findTranscript, loadFullSessionHistory, readHistoryAcrossCompactions, recordParentUuid, recordPositions, } from "./resumed-session.js";
++import { scopedSessionDir, findTranscript, loadFullSessionHistory, readHistoryAcrossCompactions, recordParentUuid, recordPositions, } from "./resumed-session.js";
+ import { cursorMessageId, forkPointOf } from "./session-cursors.js";
+ export const SESSION_REWIND_METHOD = "_session/rewind";
+ export function parseSessionRewindRequest(params) {
+@@ -186,7 +186,7 @@
+  * conversation the session continues, cut at its rewind point.
+  */
+ export async function loadRewindableHistory(sessionId, logger) {
+-    const current = await cutAtRewindPoint(sessionId, await getSessionMessages(sessionId), logger);
++    const current = await cutAtRewindPoint(sessionId, await getSessionMessages(sessionId, { dir: scopedSessionDir(sessionId) }), logger);
+     return { current, visible: await readHistoryAcrossCompactions(sessionId, current, logger) };
+ }
+ /**
+@@ -206,7 +206,7 @@
+     const point = await readRewindPoint(sessionId, logger);
+     if (!point)
+         return undefined;
+-    const stored = await getSessionMessages(sessionId);
++    const stored = await getSessionMessages(sessionId, { dir: scopedSessionDir(sessionId) });
+     return stored.some((message) => message.uuid === point.droppedPromptUuid)
+         ? point.resumeSessionAt
+         : undefined;
+--- a/dist/v1/acp-agent.js
++++ b/dist/v1/acp-agent.js
+@@ -33,7 +33,7 @@
+ import { clientSystemPrompt, sessionSystemPrompt, SYSTEM_PROMPT_CAPABILITY, } from "../client-system-prompt.js";
+ import { readSubagentMessages, readSubagentMessagesOrFail, subagentHistory, subagentLaunchIds, subagentLaunchedBy, subagentLineage, } from "../subagent-history.js";
+ import { RfdSubagentReplay, ReplayTranscript, replaySubagentTerminalState, } from "../subagent-replay.js";
+-import { readHistoryAcrossCompactions, readResumedSession, readResumedTail, } from "../resumed-session.js";
++import { readHistoryAcrossCompactions, readResumedSession, readResumedTail, scopeResumeToProject, scopedSessionDir, } from "../resumed-session.js";
+ import { SessionTiming } from "../session-timing.js";
+ import { ALLOW_BYPASS, autoModeDisabled } from "../permissions/modes.js";
+ import { normalizeDurablePermissionChangeSet } from "../permissions/normalization.js";
+@@ -887,6 +887,7 @@
+         });
+     }
+     async resumeSession(params) {
++        await scopeResumeToProject(params.sessionId, params.cwd);
+         return this.sessionReads.transition(params.sessionId, "open", async () => {
+             const initial = initialConfigOptions(params.configOptions);
+             while (this.providerUpdate)
+@@ -896,7 +897,8 @@
+             return result;
+         });
+     }
+-    loadSession(params) {
++    async loadSession(params) {
++        await scopeResumeToProject(params.sessionId, params.cwd);
+         return this.sessionReads.transition(params.sessionId, "open", () => this.loadAndReplay(params));
+     }
+     async loadAndReplay(params) {
+@@ -6295,7 +6297,7 @@
+         // A load replays the messages before each compaction too, unless reading them fails.
+         // The rewind cut comes first: the dropped turns get no replay and no cursor.
+         const current = detached?.messages ??
+-            (await cutAtRewindPoint(sessionId, resumedMessages ?? (await getSessionMessages(sessionId)), this.logger));
++            (await cutAtRewindPoint(sessionId, resumedMessages ?? (await getSessionMessages(sessionId, { dir: scopedSessionDir(sessionId) })), this.logger));
+         const messages = detached
+             ? current
+             : await readHistoryAcrossCompactions(sessionId, current, this.logger);

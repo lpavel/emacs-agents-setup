@@ -1,0 +1,91 @@
+--- a/dist/v1/acp-agent.js	2026-12-06 23:01:46
++++ b/dist/v1/acp-agent.js	2026-12-06 23:01:46
+@@ -353,6 +353,14 @@
+         currentQuery: () => host.sessions[sessionId]?.query,
+         closed: session.abortController.signal,
+     }, requestedServers);
++}
++/** The lowercased argument of a prompt that is only `/effort <arg>` (one text
++ *  block), "" for a bare `/effort`, or null for any other prompt. */
++function typedEffortCommand(prompt) {
++    if (prompt.length !== 1 || prompt[0].type !== "text")
++        return null;
++    const match = prompt[0].text.trim().match(/^\/effort(?:\s+(\S+))?\s*$/i);
++    return match ? (match[1] ?? "").toLowerCase() : null;
+ }
+ export class ClaudeAcpAgent {
+     mcp;
+@@ -1192,6 +1200,14 @@
+             if (!SUPPORTED_PROMPT_CONTENT_TYPES.includes(block.type)) {
+                 throw RequestError.invalidParams({ type: block.type }, `Content blocks of type ${block.type} are not supported`);
+             }
++        }
++        // A typed `/effort` changes effort inside Claude Code without a hook
++        // (unlike `/model`, which fires PostModelSwitch): remember it so the
++        // turn's result can read the applied level back (see
++        // `syncEffortAfterTypedCommand`).
++        const typedEffort = typedEffortCommand(params.prompt);
++        if (typedEffort !== null && this.sessions[params.sessionId]) {
++            this.sessions[params.sessionId].pendingTypedEffort = typedEffort;
+         }
+         let events;
+         const outcome = new Promise((resolve, reject) => {
+@@ -4218,6 +4234,17 @@
+                         break;
+                     case "result": {
+                         session.modelRequestSinceResult = false;
++                        if (session.pendingTypedEffort !== undefined) {
++                            const typedEffort = session.pendingTypedEffort;
++                            session.pendingTypedEffort = undefined;
++                            // Detached: `get_settings` is a control request on the
++                            // channel this loop reads; contains its own errors.
++                            setImmediate(() => {
++                                const live = this.sessions[params.sessionId];
++                                if (live)
++                                    void this.syncEffortAfterTypedCommand(params.sessionId, live, typedEffort);
++                            });
++                        }
+                         // The CLI predicts the next prompt right after this result, so a
+                         // `prompt_suggestion` from here on belongs to the turn just ended.
+                         session.promptSuggestions?.resultArrived();
+@@ -7833,6 +7860,40 @@
+             this.logger.error(`Failed to reconcile model state after external switch to "${switchedModel}":`, err);
+         }
+     }
++    /** Reconcile the effort option after a `/effort` typed as a prompt. Claude
++     *  Code already applied it (no `applyFlagSettings` here), so this only
++     *  updates bookkeeping from `get_settings` and notifies the client.
++     *  `typedArg` "auto"/"default"/"unset" hands effort back to the model
++     *  default, shown as the "default" option. */
++    async syncEffortAfterTypedCommand(sessionId, session, typedArg) {
++        try {
++            const option = session.configOptions.find((o) => o.id === EFFORT_CONFIG_ID);
++            if (!option || typeof option.currentValue !== "string")
++                return;
++            let value;
++            if (["auto", "default", "unset"].includes(typedArg)) {
++                value = "default";
++            }
++            else {
++                const settings = await session.query.getSettings();
++                value = settings?.applied?.effort;
++            }
++            if (typeof value !== "string" || !option.options?.some((o) => o.value === value))
++                return;
++            if (option.currentValue === value)
++                return;
++            session.configOptions = session.configOptions.map((o) => o.id === EFFORT_CONFIG_ID ? { ...o, currentValue: value } : o);
++            session.appliedEffortLevel = value !== "default" ? value : undefined;
++            session.effortPinnedLevel = value !== "default" ? value : undefined;
++            await this.client.sessionUpdate({
++                sessionId,
++                update: { sessionUpdate: "config_option_update", configOptions: session.configOptions },
++            });
++        }
++        catch (err) {
++            this.logger.error(`Failed to reconcile effort after a typed /effort:`, err);
++        }
++    }
+     /** Replace the Fast mode option in `session.configOptions` so it reflects
+      *  `enabled` (and the client's current boolean-capability). A no-op when the
+      *  option isn't present, so callers must confirm the current model surfaces

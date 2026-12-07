@@ -1,0 +1,13 @@
+;;; setup-packages.el --- Install the workspace's Emacs packages -*- lexical-binding: t; -*-
+(require 'package-vc)
+(setq user-emacs-directory (file-name-directory load-file-name)
+      custom-file (expand-file-name "setup-custom.el" user-emacs-directory)
+      package-user-dir (expand-file-name "elpa" user-emacs-directory))
+(package-initialize)
+(dolist (spec '((markdown-mode "https://github.com/jrblevin/markdown-mode.git" "f5d520b3ee7722dd2231ab586ba51d8eb166e49b")
+                (shell-maker "https://github.com/xenodium/shell-maker" "20133f90d857350eb4861aac6195a3a4b7e901b7")
+                (acp "https://github.com/xenodium/acp.el" "041470ecff003630e03f061584d41071c36f0124")
+                (agent-shell "https://github.com/xenodium/agent-shell" "144e3d7b87a51b9a418ddcb91c74139e97947139")
+                (agent-shell-workspace "https://github.com/gveres/agent-shell-workspace" "b72ccdb0b602d9a8ecd94f16aa3456155ba0b2e9")))
+  (unless (package-installed-p (car spec))
+    (package-vc-install (list (car spec) :url (nth 1 spec)) (nth 2 spec))))
