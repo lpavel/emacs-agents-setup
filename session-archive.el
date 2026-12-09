@@ -143,7 +143,7 @@
                       (setq local-codex-archive-state 'closed)
                       (message "Archive incomplete: Codex still reports an active writer after this shell closed.")))
                    (_ (setq local-codex-archive-state 'closed)
-                      (message "Session closed here, but archive failed. Retry M-x session-archive."))))))
+                      (message "Session closed here, but archive failed. Retry M-x archive-session."))))))
            (release ()
              ;; session/close acknowledges the conversation close. The
              ;; per-shell adapter and its app-server may still hold the writer.
@@ -163,7 +163,25 @@
                              (message "Codex could not close this session. Archive was not requested.")))
             (error (setq local-codex-archive-state nil) (signal (car err) (cdr err)))))))))
 
-(cl-defun session-archive ()
+(defun local-archive-live-shell (id)
+  "Return the live Agent Shell buffer holding session ID, if any."
+  (seq-find (lambda (buffer) (equal id (agent-shell-session-id :shell-buffer buffer)))
+            (agent-shell-buffers)))
+
+(defun local-archive-end-shell (shell)
+  "Stop SHELL's agent and mark it ended, so it is neither used nor resumed."
+  (with-current-buffer shell
+    (setq-local local-session-resume-failed t)
+    (setq buffer-read-only t)
+    (when (map-elt (agent-shell--state) :client) (agent-shell--shutdown))))
+
+(defun local-archive-hide-in-workspace (id)
+  "Remove session ID from the agent workspace's working set."
+  (when (fboundp 'local-aw-db)
+    (sqlite-execute (local-aw-db) "UPDATE sessions SET hidden=1 WHERE sid=?" (list id))
+    (local-aw-changed)))
+
+(cl-defun archive-session ()
   "Archive the current conversation, or the selected session-list row."
   (interactive)
   (pcase-let ((`(,provider ,id) (local-archive-target)))
@@ -172,13 +190,19 @@
       ('claude-code
        (let ((sdk (expand-file-name
                    "agent-tools/lib/node_modules/@agentclientprotocol/claude-agent-acp/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs"
-                   user-emacs-directory)))
+                   user-emacs-directory))
+             (shell (local-archive-live-shell id)))
+         ;; End the conversation first so no turn writes to it after the mark.
+         (when shell (local-archive-end-shell shell))
          (local-archive-run "Claude" "node" "--input-type=module" "-e"
                             "import {pathToFileURL} from 'node:url'; const {archiveSession} = await import(pathToFileURL(process.argv[1])); await archiveSession(process.argv[2]);"
-                            sdk id)))
+                            sdk id)
+         (local-archive-hide-in-workspace id)
+         (when (buffer-live-p shell)
+           (let ((kill-buffer-query-functions nil)) (kill-buffer shell)))))
       ('codex
        (when-let* ((owner (local-codex-archive-owner id)))
-         (cl-return-from session-archive
+         (cl-return-from archive-session
            (local-codex-archive-live owner id (current-buffer))))
        (pcase (local-codex-call nil id)
          (0 nil)
@@ -187,5 +211,7 @@
       (_ (user-error "Archive is unavailable for this provider")))
     (when (derived-mode-p 'local-session-list-mode) (revert-buffer))
     (message "Session archived")))
+
+(define-obsolete-function-alias 'session-archive #'archive-session "2026-12-08")
 
 (provide 'session-archive)

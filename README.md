@@ -20,8 +20,9 @@ Use Emacs 30 or newer (tested with 31.1), Git, Node.js 22 or newer with npm, pat
 
 | Action | Command |
 | --- | --- |
-| Start a fresh session directly | `M-x codex-start-shell`, `M-x claude-start-shell`, `M-x antigravity-start-shell` |
+| Start a fresh session directly | `M-x start-codex-shell`, `M-x start-claude-shell`, `M-x start-antigravity-shell` |
 | Open the persistent working set | `M-x agent-workspace` |
+| Rename the current conversation in Emacs | `C-c A r` or `M-x rename-session` |
 | Toggle the agent workspace sidebar | `C-c A w` |
 | Start with the provider picker | `C-c A n` |
 | Browse saved sessions | `C-c A s` or `M-x agent-sessions` |
@@ -29,9 +30,9 @@ Use Emacs 30 or newer (tested with 31.1), Git, Node.js 22 or newer with npm, pat
 | Browse one of the other providers | `M-x codex-sessions`, `M-x antigravity-sessions` |
 | Open a listed conversation (Desktop Antigravity rows offer import) | `RET` |
 | View saved Claude or Codex messages | `v` in the session list |
-| Archive the selected Claude or Codex conversation | `M-x session-archive` |
+| Archive the selected Claude or Codex conversation | `M-x archive-session` |
 | Permanently delete a saved Codex, Claude Code, or Antigravity CLI conversation | `M-x session-delete` |
-| Remove a row from the working set and keep the conversation | `d` on its parent row in `M-x agent-workspace` |
+| Remove a row from the working set and keep the conversation | `d` on a child to hide that row, or on a parent to hide the group, in `M-x agent-workspace` |
 | Paste a clipboard image into the prompt on macOS | `C-c A p` |
 | Open a terminal in the current directory | `C-c t` |
 

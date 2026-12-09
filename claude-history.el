@@ -65,12 +65,12 @@
          (worktree (split-string folder "--claude-worktrees-")))
     (if (cdr worktree) (car (last worktree)) folder)))
 
-(defun local-claude-show-saved-turns (file)
-  (let ((buffer (get-buffer-create "*Claude saved history*")) last-user)
+(defun local-claude-show-saved-turns (file &optional buffer-name title)
+  (let ((buffer (get-buffer-create (or buffer-name "*Claude saved history*"))) last-user)
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (propertize (format "Saved history • %s\n\n" (local-claude-history-label file))
+        (insert (propertize (format "Saved history • %s\n\n" (or title (local-claude-history-label file)))
                             'face 'bold))))
     (with-temp-buffer
       (insert-file-contents file)
